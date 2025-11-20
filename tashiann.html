@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ひきざんチャレンジ！</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Interフォントの設定 */
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        /* ゲーム画面を中央に配置 */
+        #game-container {
+            max-width: 600px;
+            margin: 20px auto; /* 上下のマージンを減らし、画面に収まりやすく */
+            min-height: 550px; 
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+        }
+        /* 問題表示とキャラクターアイコンのサイズをモバイルで調整 */
+        .text-7xl { font-size: 3.5rem; } /* iPadでも大きすぎないように */
+        .text-6xl { font-size: 3rem; } /* iPadでも大きすぎないように */
+
+        /* モバイル向け調整 (smブレイクポイント以下) */
+        @media (max-width: 640px) {
+            #game-container {
+                min-height: 95vh; /* 縦画面で最大限利用 */
+                margin: 0 auto;
+            }
+            .text-7xl { font-size: 3rem; }
+            .text-6xl { font-size: 2.5rem; }
+        }
+        
+        /* ボタンのスタイル */
+        .game-button {
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+        .game-button:hover {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 255, 0, 0.2);
+        }
+        .game-button:active {
+            transform: translateY(1px);
+        }
+        
+        /* レベルアップアニメーション用のカスタムクラス */
+        .level-up-animate {
+            animation: pulse-scale 0.5s ease-in-out;
+        }
+
+        @keyframes pulse-scale {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.4); opacity: 0.8; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-6 md:p-8">
+
+    <div id="game-container" class="bg-white rounded-xl overflow-hidden shadow-2xl p-6 flex flex-col items-center">
+        
+        <h1 class="text-3xl font-extrabold text-blue-600 mb-6">🧮 ひきざんチャレンジ！</h1>
+
+        <!-- ステータスバー (スコア, ライフ, 残り時間) -->
+        <div id="status-bar" class="w-full flex justify-between items-center mb-6 p-3 bg-gray-100 rounded-lg text-sm sm:text-base md:text-xl">
+            <div class="font-semibold text-gray-700">
+                スコア: <span id="score-display" class="text-green-600">0</span>
+            </div>
+            <div class="font-semibold text-gray-700">
+                のこりじかん: <span id="time-remaining-display" class="text-purple-600">60</span>びょう
+            </div>
+            <div class="font-semibold text-gray-700">
+                らいふ: <span id="lives-display" class="text-red-500">❤️❤️❤️</span>
+            </div>
+        </div>
+
+        <!-- タイマーバー (全体時間制限用) -->
+        <div id="timer-bar-container" class="w-full h-4 bg-gray-300 rounded-full mb-8 overflow-hidden">
+            <div id="timer-bar" class="h-full bg-blue-500 transition-all duration-100" style="width: 100%;"></div>
+        </div>
+        
+        <!-- 計算キャラクターエリア -->
+        <div id="character-area" class="flex flex-col items-center mb-6 p-4 border-2 border-dashed border-yellow-300 rounded-xl bg-yellow-50 w-full max-w-sm">
+            <div id="character-icon" class="text-6xl mb-2 transition-transform duration-300 transform">
+                🥚
+            </div>
+            <div id="character-level" class="text-xl font-bold text-yellow-700">
+                レベル: 1 (ひよっこ)
+            </div>
+        </div>
+
+        <!-- 問題表示エリア -->
+        <div id="problem-area" class="text-7xl font-mono font-bold text-gray-800 mb-8 p-4 rounded-xl">
+            -- - -- = ?
+        </div>
+
+        <!-- 入力とボタン -->
+        <div id="input-control" class="flex flex-col sm:flex-row gap-4 w-full max-w-sm mb-4">
+            <!-- 修正: type="number" を type="text" に変更し、inputmode="numeric" で数値キーボードを促す -->
+            <input type="text" id="answer-input" placeholder="こたえをいれてね"
+                   class="flex-grow p-3 text-2xl border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-0 text-center"
+                   inputmode="numeric" pattern="[0-9]*" disabled>
+            <button id="submit-button" class="game-button p-3 text-lg font-bold text-white bg-blue-500 rounded-lg hover:bg-blue-600 disabled:opacity-50" disabled>
+                かいとう！
+            </button>
+        </div>
+
+        <!-- メッセージ表示エリア -->
+        <div id="feedback-message" class="h-6 text-lg font-bold"></div>
+
+        <!-- ゲームオーバー/リスタートボタン -->
+        <button id="restart-button" class="game-button p-4 text-xl font-bold text-white bg-red-500 rounded-lg hover:bg-red-600 mt-6 hidden" onclick="startGame()">
+            さいスタート
+        </button>
+
+    </div>
+
+    <script>
+        // --- 設定値 ---
+        const TOTAL_TIME_LIMIT = 60; 
+        const INITIAL_LIVES = 3;
+        const MAX_NUMBER = 10;
+        const MIN_NUMBER = 1;
+        const HEART_ICON = '❤️';
+        const EMPTY_HEART_ICON = '🤍';
+        
+        // 答えが0になる問題の出現確率 (10%に設定)
+        const PROB_ZERO_ANSWER = 0.10; 
+
+        // キャラクターのレベル設定 (スコア: [アイコン, 名前]) - レベル10まで拡張
+        const CHARACTER_LEVELS = [
+            { threshold: 0, icon: '🥚', name: 'レベル1 (ひよっこ)' },
+            { threshold: 3, icon: '🐥', name: 'レベル2 (たまごしょくにん)' },
+            { threshold: 8, icon: '🐰', name: 'レベル3 (ピョンぴょん)' },
+            { threshold: 15, icon: '🐱', name: 'レベル4 (ねこせんせい)' },
+            { threshold: 25, icon: '🐻', name: 'レベル5 (がんばりぐま)' },
+            { threshold: 35, icon: '🐠', name: 'レベル6 (すいすいくん)' },
+            { threshold: 50, icon: '🐸', name: 'レベル7 (かえるひゃくにんりき)' },
+            { threshold: 65, icon: '🦉', name: 'レベル8 (すごいふくろう)' },
+            { threshold: 80, icon: '👑', name: 'レベル9 (けいさんおうさま)' },
+            { threshold: 100, icon: '🚀', name: 'レベル10 (うちゅうおうじゃ)' }
+        ];
+
+        // --- DOM要素 ---
+        const scoreDisplay = document.getElementById('score-display');
+        const livesDisplay = document.getElementById('lives-display');
+        const timeRemainingDisplay = document.getElementById('time-remaining-display');
+        const timerBar = document.getElementById('timer-bar');
+        const problemArea = document.getElementById('problem-area');
+        const answerInput = document.getElementById('answer-input');
+        const submitButton = document.getElementById('submit-button');
+        const feedbackMessage = document.getElementById('feedback-message');
+        const restartButton = document.getElementById('restart-button');
+        const characterIcon = document.getElementById('character-icon'); // キャラクター要素
+        const characterLevel = document.getElementById('character-level'); // レベル要素
+
+        // --- ゲーム状態 ---
+        let score = 0;
+        let lives = INITIAL_LIVES;
+        let currentProblem = { num1: 0, num2: 0, answer: 0 };
+        let gameStartTime = 0;
+        let timerInterval = null;
+        let isGameOver = false;
+        let currentLevel = 0; // 現在のキャラクターレベルインデックス
+
+        // --- 関数 ---
+
+        /**
+         * 1からMAX_NUMBERまでの数で、答えが0以上になる引き算の問題を生成する
+         * 答えが0になる問題の出現率を調整 (PROB_ZERO_ANSWER)
+         * 大きい数同士の引き算の比率を高める
+         */
+        function generateProblem() {
+            let num1, num2, maxNum2;
+            
+            // 乱数を生成し、答えが0になる問題を許容するかどうかを決定
+            const allowZero = Math.random() < PROB_ZERO_ANSWER;
+
+            // num1 を決定 (1から10)
+            // 70%の確率で大きい数 (7-10)、30%の確率で小さい数 (1-6)
+            if (Math.random() < 0.7) {
+                num1 = Math.floor(Math.random() * (MAX_NUMBER - 7 + 1)) + 7;
+            } else {
+                num1 = Math.floor(Math.random() * (6 - MIN_NUMBER + 1)) + MIN_NUMBER;
+            }
+            
+            // num1が10に近いほど、num2も大きい値になる傾向を強めるための最小値
+            let minNum2Limit = MIN_NUMBER;
+            if (num1 >= 8) {
+                minNum2Limit = 4;
+            }
+            minNum2Limit = Math.min(minNum2Limit, num1);
+
+
+            if (allowZero && num1 >= MIN_NUMBER) {
+                // 答えが0になる可能性がある場合 (num2 は minNum2Limit から num1 まで)
+                maxNum2 = num1;
+            } else {
+                // 答えが1以上になるようにする (num2 は minNum2Limit から num1 - 1 まで)
+                if (num1 > MIN_NUMBER) {
+                    maxNum2 = num1 - 1;
+                } else {
+                    maxNum2 = num1; 
+                }
+            }
+            
+            // num2 の範囲を [minNum2Limit, maxNum2] に設定
+            const adjustedMinNum2 = Math.min(maxNum2, minNum2Limit);
+            
+            if (maxNum2 < MIN_NUMBER || adjustedMinNum2 > maxNum2) {
+                 // シンプルな生成に戻す
+                 num2 = Math.floor(Math.random() * (num1 - MIN_NUMBER + 1)) + MIN_NUMBER;
+            } else {
+                 num2 = Math.floor(Math.random() * (maxNum2 - adjustedMinNum2 + 1)) + adjustedMinNum2;
+            }
+
+            currentProblem.num1 = num1;
+            currentProblem.num2 = num2;
+            currentProblem.answer = num1 - num2;
+            
+            if (currentProblem.answer < 0) {
+                 return generateProblem();
+            }
+
+            problemArea.textContent = `${num1} - ${num2} = ?`;
+        }
+        
+        /**
+         * ゲーム状態（スコア、ライフ、タイマー）を更新し、UIに反映する
+         */
+        function updateStateDisplay() {
+            const totalElapsedTime = (Date.now() - gameStartTime) / 1000;
+            const remainingTime = Math.max(0, TOTAL_TIME_LIMIT - totalElapsedTime);
+            const remainingRatio = remainingTime / TOTAL_TIME_LIMIT;
+            const widthPercentage = remainingRatio * 100;
+            
+            // スコアとライフの更新
+            scoreDisplay.textContent = score;
+            livesDisplay.textContent = HEART_ICON.repeat(lives) + EMPTY_HEART_ICON.repeat(INITIAL_LIVES - lives);
+            
+            // 残り時間の更新 (1秒単位)
+            timeRemainingDisplay.textContent = Math.ceil(remainingTime);
+
+            // タイマーバーの更新
+            timerBar.style.width = `${widthPercentage}%`;
+
+            if (remainingRatio < 0.15) {
+                timerBar.className = 'h-full bg-red-500 transition-all duration-100';
+            } else if (remainingRatio < 0.30) {
+                timerBar.className = 'h-full bg-orange-400 transition-all duration-100';
+            } else {
+                timerBar.className = 'h-full bg-blue-500 transition-all duration-100';
+            }
+
+            checkCharacterLevel();
+        }
+
+        /**
+         * スコアに基づいてキャラクターのレベルをチェックし、レベルアップさせる
+         */
+        function checkCharacterLevel() {
+            const nextLevelIndex = currentLevel + 1;
+            
+            if (nextLevelIndex < CHARACTER_LEVELS.length && score >= CHARACTER_LEVELS[nextLevelIndex].threshold) {
+                // レベルアップ！
+                currentLevel = nextLevelIndex;
+                const newLevel = CHARACTER_LEVELS[currentLevel];
+
+                // 修正: Tailwindのtransformクラスではなく、カスタムCSSアニメーションを使用
+                characterIcon.classList.add('level-up-animate'); 
+
+                characterIcon.textContent = newLevel.icon;
+                characterLevel.textContent = newLevel.name; 
+                
+                showMessage(`✨レベルアップ！ ${newLevel.name} に なったよ！`, 'text-purple-600');
+                setTimeout(() => {
+                    // アニメーションクラスを削除
+                    characterIcon.classList.remove('level-up-animate');
+                }, 500);
+            }
+        }
+        
+        /**
+         * 回答が正しいか、時間切れかを判定し、状態を更新する
+         */
+        function processAnswer(userAnswer) {
+            if (isGameOver) return;
+            
+            // 回答が入力されていないかチェック
+            if (answerInput.value.trim() === "") {
+                showMessage("⚠️ こたえを いれてね。", 'text-yellow-600');
+                answerInput.focus();
+                return;
+            }
+            
+            // 修正: input type="text" に変更したため、ここで数値であることを確認
+            const parsedAnswer = parseInt(userAnswer, 10);
+            if (isNaN(parsedAnswer)) {
+                showMessage("⚠️ すうじだけ いれてね。", 'text-yellow-600');
+                answerInput.focus();
+                return;
+            }
+
+
+            if (parsedAnswer === currentProblem.answer) {
+                score++;
+                showMessage('⭕ せいかい！', 'text-green-600');
+                nextProblem();
+            } else {
+                handleIncorrect(`❌ まちがい！ こたえは ${currentProblem.answer}`);
+            }
+        }
+
+        /**
+         * 不正解時の処理（ライフ減少とメッセージ表示）
+         */
+        function handleIncorrect(message) {
+            lives = Math.max(0, lives - 1);
+            showMessage(message, 'text-red-500');
+            
+            if (lives <= 0) {
+                endGame("ざんねん、らいふがなくなりました。"); 
+            } else {
+                nextProblem();
+            }
+        }
+
+        /**
+         * 次の問題に進むための準備
+         */
+        function nextProblem() {
+            generateProblem();
+            answerInput.value = '';
+            answerInput.focus();
+            updateStateDisplay();
+        }
+
+        /**
+         * 全体時間切れを監視し、タイムアップ処理を行う
+         */
+        function checkTime() {
+            if (isGameOver) return;
+
+            const totalElapsedTime = (Date.now() - gameStartTime) / 1000;
+            
+            if (totalElapsedTime >= TOTAL_TIME_LIMIT) {
+                endGame("たいむあっぷ！");
+            } else {
+                updateStateDisplay();
+            }
+        }
+        
+        /**
+         * メッセージを表示し、一定時間後に消す
+         */
+        function showMessage(text, colorClass) {
+            feedbackMessage.textContent = text;
+            feedbackMessage.className = `h-6 text-lg font-bold ${colorClass}`;
+            setTimeout(() => {
+                feedbackMessage.textContent = '';
+                feedbackMessage.className = `h-6 text-lg font-bold`;
+            }, 1500);
+        }
+
+        /**
+         * ゲームを終了する
+         */
+        function endGame(reason) {
+            if (isGameOver) return;
+            isGameOver = true;
+            clearInterval(timerInterval);
+            
+            answerInput.disabled = true;
+            submitButton.disabled = true;
+            restartButton.classList.remove('hidden');
+
+            const finalLevel = CHARACTER_LEVELS[currentLevel];
+            problemArea.innerHTML = `<div class="text-4xl text-red-600 mb-2">${reason}</div>
+                                     <div class="text-3xl text-gray-700">きみのスコア: <span class="text-green-600">${score}</span>てん</div>
+                                     <div class="text-2xl mt-3">きみのアバターは...</div>
+                                     <div class="text-5xl my-2">${finalLevel.icon}</div>
+                                     <div class="text-2xl font-bold text-yellow-700">${finalLevel.name}</div>`;
+            
+            timerBar.style.width = '0%';
+            timeRemainingDisplay.textContent = '0';
+            showMessage('おつかれさま！', 'text-red-700');
+        }
+
+        /**
+         * ゲーム開始処理
+         */
+        function startGame() {
+            score = 0;
+            lives = INITIAL_LIVES;
+            isGameOver = false;
+            gameStartTime = Date.now();
+            currentLevel = 0; // レベルをリセット
+            
+            answerInput.disabled = false;
+            submitButton.disabled = false;
+            restartButton.classList.add('hidden');
+            
+            if (timerInterval) clearInterval(timerInterval);
+            // 100msごとにタイマーチェックを継続 (表示は1秒単位)
+            timerInterval = setInterval(checkTime, 100); 
+            
+            // キャラクター初期表示
+            characterIcon.textContent = CHARACTER_LEVELS[0].icon;
+            characterLevel.textContent = CHARACTER_LEVELS[0].name;
+
+            // イベントリスナーのセットアップ（複数登録を防ぐため、最初の一度だけ）
+            if (!submitButton.hasListener) {
+                submitButton.addEventListener('click', () => {
+                    processAnswer(answerInput.value); // 値をそのまま渡す
+                });
+                // Enterキー対応
+                answerInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault(); // フォームの送信を防ぐ
+                        processAnswer(answerInput.value);
+                    }
+                });
+                submitButton.hasListener = true;
+            }
+
+            nextProblem();
+        }
+
+        // ページロード時にゲームを開始
+        window.onload = startGame;
+
+    </script>
+</body>
+</html>
